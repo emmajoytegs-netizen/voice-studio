@@ -1,0 +1,122 @@
+Your phone isn't offering Files there, so we'll **paste the code** instead. No upload needed.
+
+
+```html
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My Voice Studio</title>
+<style>
+:root{color-scheme:light;--bg:#eef1f7;--panel:#fff;--ink:#17203a;--mute:#56607a;--line:#c5ccdd;--go:#3346d3;--on:#fff}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#141a2b;--panel:#1e263d;--ink:#eef1fb;--mute:#a9b2cc;--line:#3a4566;--go:#8e9cff;--on:#10162a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:34rem;margin:auto;padding:1.25rem}
+h1{font-size:1.6rem;margin:0 0 1rem;font-stretch:condensed}
+label{display:block;margin:.9rem 0 .3rem;color:var(--mute)}
+textarea,select,input{width:100%;font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:.7rem}
+textarea{min-height:11rem;resize:vertical}
+input[type=range]{padding:0;border:0;accent-color:var(--go)}
+button,a.dl{display:block;width:100%;text-align:center;margin-top:1rem;padding:.9rem;font:600 1rem system-ui;border:0;border-radius:8px;background:var(--go);color:var(--on);text-decoration:none}
+button:disabled{opacity:.6}
+#status{color:var(--mute);min-height:1.5rem}
+canvas{width:100%;height:80px;border-block:1px solid var(--line);display:none}
+audio{width:100%;margin-top:.7rem;display:none}
+a.dl{display:none}
+</style>
+</head>
+<body>
+<main>
+<h1>My Voice Studio 2</h1>
+<label for="text">Your script</label>
+<textarea id="text" placeholder="Type or paste what the voice should say">Hello, this is my first voice.</textarea>
+<label for="voice">Voice</label>
+<select id="voice">
+<option value="af_heart">Heart (American woman)</option>
+<option value="af_bella">Bella (American woman)</option>
+<option value="am_michael">Michael (American man)</option>
+<option value="am_fenrir">Fenrir (American man)</option>
+<option value="bf_emma">Emma (British woman)</option>
+<option value="bm_george">George (British man)</option>
+</select>
+<label for="speed">Speed: <span id="sv">1.0</span>x</label>
+<input id="speed" type="range" min="0.7" max="1.3" step="0.1" value="1">
+<button id="go">Make voice</button>
+<p id="status" role="status">The first run downloads the voice model (around 90 MB).</p>
+<canvas id="wave" width="640" height="80"></canvas>
+<audio id="player" controls></audio>
+<a class="dl" id="dl" download="voiceover.wav">Download audio</a>
+</main>
+<script type="module">
+const $=id=>document.getElementById(id);
+let tts,url,step='Starting';
+if(location.protocol!=='https:')$('status').textContent='Open this app from your github.io link, or the voice may not load.';
+$('speed').oninput=e=>$('sv').textContent=(+e.target.value).toFixed(1);
+
+function chunks(t){
+  const parts=t.match(/[^.!?\n]+[.!?]*/g)||[];
+  const out=[];
+  for(let p of parts){
+    p=p.trim();
+    while(p.length>250){let i=p.lastIndexOf(' ',250);if(i<1)i=250;out.push(p.slice(0,i));p=p.slice(i).trim();}
+    if(/[a-z0-9]/i.test(p))out.push(p);
+  }
+  return out;
+}
+function wav(samples,rate){
+  const v=new DataView(new ArrayBuffer(44+samples.length*2));
+  const s=(o,t)=>[...t].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
+  s(0,'RIFF');v.setUint32(4,36+samples.length*2,true);s(8,'WAVEfmt ');
+  v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,rate,true);v.setUint32(28,rate*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);
+  s(36,'data');v.setUint32(40,samples.length*2,true);
+  samples.forEach((x,i)=>v.setInt16(44+i*2,Math.max(-1,Math.min(1,x))*32767,true));
+  return new Blob([v],{type:'audio/wav'});
+}
+function draw(a){
+  const c=$('wave');c.style.display='block';
+  const g=c.getContext('2d'),step=Math.ceil(a.length/160);
+  g.clearRect(0,0,640,80);g.fillStyle=getComputedStyle(document.body).getPropertyValue('--go');
+  for(let i=0;i<160;i++){
+    let m=0;for(let j=i*step;j<Math.min(a.length,(i+1)*step);j++)m=Math.max(m,Math.abs(a[j]));
+    const h=Math.max(2,m*76);g.fillRect(i*4,40-h/2,2,h);
+  }
+}
+$('go').onclick=async()=>{
+  const list=chunks($('text').value);
+  if(!list.length){$('status').textContent='Type your script first.';return;}
+  $('go').disabled=true;
+  try{
+    if(!tts){
+      step='Loading the voice tool';$('status').textContent=step+'...';
+      const {KokoroTTS}=await import('https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm');
+      step='Downloading the voice model';
+      tts=await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX',{dtype:'q8',device:'wasm',
+        progress_callback:p=>{if(p.status==='progress'&&p.file.endsWith('.onnx'))$('status').textContent=`Downloading model: ${Math.round(p.progress)}%`;}});
+    }
+    const bits=[];let rate=24000;
+    for(let i=0;i<list.length;i++){
+      step='Making the voice';
+      $('status').textContent=`Making part ${i+1} of ${list.length}...`;
+      const r=await tts.generate(list[i],{voice:$('voice').value,speed:+$('speed').value});
+      rate=r.sampling_rate;bits.push(r.audio,new Float32Array(Math.round(rate*.2)));
+    }
+    const all=new Float32Array(bits.reduce((n,b)=>n+b.length,0));
+    let o=0;for(const b of bits){all.set(b,o);o+=b.length;}
+    if(url)URL.revokeObjectURL(url);
+    url=URL.createObjectURL(wav(all,rate));
+    $('player').src=url;$('player').style.display='block';
+    $('dl').href=url;$('dl').style.display='block';
+    draw(all);
+    $('status').textContent='Ready to play or download.';
+  }catch(e){
+    $('status').textContent='Version 2 stopped at: '+step+'. Error: '+(e&&e.message||e);
+  }
+  $('go').disabled=false;
+};
+</script>
+</body>
+</html>
+```
